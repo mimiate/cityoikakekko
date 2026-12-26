@@ -381,6 +381,32 @@ function capture(b){
   },i*700));
   setTimeout(()=>stage.innerHTML='',6500);
 }
+/* 決着後、車の逃走ルートを最初からたどる */
+let replayTimer;
+function replay(v){
+  const path=Object.keys(v.traces).map(Number).sort((a,b)=>v.traces[a]-v.traces[b]);
+  if(!path.length) return;
+  const layer=el('g',{'pointer-events':'none'},$('map')),lines=el('g',{},layer),marks=el('g',{},layer),car=el('g',{},layer);
+  [[-18,-18],[8,-18],[-18,12],[8,12]].forEach(([x,y])=>rect(x,y,11,6,'#111',car));
+  el('rect',{x:-23,y:-14,width:46,height:28,rx:9,fill:'#ff4d4d',stroke:'#fff','stroke-width':2},car);
+  rect(2,-10,10,20,'#17233f',car);
+  car.style.transition='transform .7s ease-in-out';
+  let n=0;
+  const step=()=>{
+    if(!layer.isConnected) return;
+    const[x,y]=bpos(path[n]),[px,py]=bpos(path[Math.max(0,n-1)]),t=n+1;
+    const deg=n?Math.atan2(y-py,x-px)*180/Math.PI:0;
+    car.style.transform=`translate(${x}px,${y}px) rotate(${deg}deg)`;
+    if(n) el('line',{x1:px,y1:py,x2:x,y2:y,stroke:'#ff4d4d','stroke-width':8,'stroke-linecap':'round',opacity:.8},lines);
+    setTimeout(()=>{
+      if(!layer.isConnected) return;
+      el('circle',{cx:x-22,cy:y-22,r:15,fill:t===1?'#ffd34d':t===6?'#ff5252':'#6ec1ff',stroke:'#17233f','stroke-width':3},marks);
+      el('text',{x:x-22,y:y-16,'text-anchor':'middle','font-size':17,'font-weight':'bold',fill:'#17233f'},marks).textContent=t;
+    },700);
+    if(++n<path.length) replayTimer=setTimeout(step,900);
+  };
+  step();
+}
 function drawTrack(v){
   track.innerHTML='';
   const step=600/v.turns;
@@ -419,7 +445,7 @@ function render(v){
   V=v;const L=$('lobby'),bar=$('bar');L.innerHTML=bar.innerHTML='';
   const inLobby=v.phase==='lobby';$('map').toggleAttribute('hidden',inLobby);$('guide').hidden=!inLobby;
   if(inLobby){
-    built='';bgm(null);prev=null;clearTimeout(later);$('cap').textContent='';$('msg').textContent='役割を選んでください。警察はヘリを複数選べます。';
+    built='';bgm(null);prev=null;clearTimeout(later);clearTimeout(replayTimer);$('cap').textContent='';$('msg').textContent='役割を選んでください。警察はヘリを複数選べます。';
     ['T','0','1','2'].forEach(s=>{
       const t=v.taken[s],b=btn('',()=>send({t:'seat',s}),L,t==='me',t==='other');
       b.classList.add('role');b.style.setProperty('--r',s==='T'?'#c77dff':COL[s]);
@@ -442,7 +468,7 @@ function render(v){
     }
     return;
   }
-  const key=v.h.join();if(built!==key){build(v.h);built=key;sel=null;seen=0;drove=0;shown='';clearTimeout(later)}
+  const key=v.h.join();if(built!==key){build(v.h);built=key;sel=null;seen=0;drove=0;shown='';clearTimeout(later);clearTimeout(replayTimer)}
   $('map').style.touchAction=v.phase==='setup'?'none':'manipulation';
   if(v.phase!=='police'||v.acted.includes(sel)) sel=null;
   if(v.phase==='police'&&sel===null) sel=v.mine.find(i=>!v.acted.includes(i))??null;
@@ -481,6 +507,10 @@ function render(v){
   if(v.phase!=='over') bgm(v.phase==='police'?'bgm1':v.phase==='thief'||v.phase==='moving'?'bgm2':null);
   else if(v.win==='thief') bgm('bgm4');
   else if(prev&&prev.phase!=='over') bgm(null);
+  if(v.phase==='over'&&prev&&prev.phase!=='over'){
+    const delay=v.win==='thief'?0:v.trapped?7500:6600; /* 警察の勝ちは演出のあと */
+    replayTimer=setTimeout(()=>replay(V),delay);
+  }
   prev={phase:v.phase,helis:[...v.helis]};
   hide.style.display=!v.thief&&(v.phase==='thief'||v.phase==='moving')?'':'none';
   if(!v.thief){fx.innerHTML='';if(v.phase==='moving'||v.phase==='thief') B.forEach(o=>o.top.classList.remove('lift'))}
