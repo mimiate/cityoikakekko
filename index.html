@@ -81,7 +81,7 @@ function join(id){const n=people.indexOf(null);if(n<0)return false;people[n]={id
 if(!new URLSearchParams(location.search).get('room')) join('host');
 function newGame(turns,seats,red=6){
   const h=Array(10).fill(70).concat(Array(15).fill(40)).sort(()=>Math.random()-.5);
-  return {red,phase:'lobby',turns,seats,h,turn:1,helis:[null,null,null],acted:[],car:null,traces:{},found:[],ev:null,n:0,left:[],win:null,why:''};
+  return {red,phase:'lobby',turns,seats,h,turn:1,helis:[null,null,null],acted:[],car:null,traces:{},found:[],ev:null,n:0,seen:{},left:[],win:null,why:''};
 }
 const xy=b=>[b%5,b/5|0];
 const adjB=(a,b)=>Math.abs(a%5-b%5)+Math.abs((a/5|0)-(b/5|0))===1;
@@ -131,7 +131,7 @@ function act(who,a){
       G.ev={n:++G.n,b:a.b,r,fresh:!G.found.includes(a.b)};
       if(r==='trace'&&!G.found.includes(a.b)) G.found.push(a.b);
       if(r==='car') end('police','車を発見しました');
-      else if(cpuPolice()) learn(a.b,r);
+      else if(cpuPolice()){learn(a.b,r);if(r==='none') G.seen[a.b]=G.turn}
     }
     G.acted.push(a.h);
     if(G.phase==='police'&&G.acted.length===3){
@@ -164,17 +164,34 @@ function cpuNext(){
     return {t:'hide',b:best.b};
   }
   if(!cpuPolice()) return null;
-  if(G.phase==='setup'){const h=G.helis.indexOf(null);return {t:'place',h,i:[5,6,9][h]}}
+  const pick=a=>a[rnd()*a.length|0];
+  if(G.phase==='setup'){ /* 初期配置は毎回完全ランダム */
+    const free=[...Array(16).keys()].filter(i=>!G.helis.includes(i));
+    return {t:'place',h:G.helis.indexOf(null),i:pick(free)};
+  }
   if(G.phase!=='police') return null;
+  const todo=[0,1,2].filter(h=>!G.acted.includes(h));
+  const nexts=h=>[...Array(16).keys()].filter(i=>adjI(G.helis[h],i)&&!G.helis.includes(i));
+  /* 最近調べて空振りだったビルほど価値が低い */
+  const stale=b=>b in G.seen?Math.min(1,(G.turn-G.seen[b])/4):1;
+  if(!G.found.length){ /* 手がかりなし:ランダムに巡回する */
+    const h=pick(todo),open=around(G.helis[h]).filter(b=>stale(b)===1);
+    const moves=nexts(h).map(i=>({i,v:around(i).reduce((a,b)=>a+stale(b),0)+rnd()*3})).sort((a,b)=>b.v-a.v);
+    if(open.length&&(rnd()<.5||!moves.length)) return {t:'search',h,b:pick(open)};
+    return moves.length?{t:'move',h,i:moves[0].i}:{t:'search',h,b:pick(around(G.helis[h]))};
+  }
+  /* 手がかりあり:逃走経路の候補から、車や次の痕跡がありそうな場所を調べる */
   const val=Array(25).fill(0),n=G.paths.length||1;
   for(const p of G.paths){
-    val[p[p.length-1]]+=10/n;
-    for(const b of p.slice(0,-1)) if(!G.found.includes(b)) val[b]+=1/n;
+    val[p[p.length-1]]+=8/n;
+    for(const b of p.slice(0,-1)) if(!G.found.includes(b)) val[b]+=2/n;
   }
+  const dist=(i,b)=>{const x=b%5-i%4,y=(b/5|0)-(i/4|0);return Math.max(0,-x,x-1)+Math.max(0,-y,y-1)};
+  const reach=i=>Math.max(...val.map((v,b)=>v*.6**dist(i,b)));
   const list=[];
-  [0,1,2].filter(h=>!G.acted.includes(h)).forEach(h=>{
-    around(G.helis[h]).forEach(b=>list.push({t:'search',h,b,v:val[b]+rnd()*.1}));
-    for(let i=0;i<16;i++) if(adjI(G.helis[h],i)&&!G.helis.includes(i)) list.push({t:'move',h,i,v:.6*Math.max(...around(i).map(b=>val[b]))+rnd()*.1});
+  todo.forEach(h=>{
+    around(G.helis[h]).forEach(b=>list.push({t:'search',h,b,v:val[b]+rnd()*.3}));
+    nexts(h).forEach(i=>list.push({t:'move',h,i,v:(reach(i)>reach(G.helis[h])?reach(i)*.8:0)+rnd()*.3}));
   });
   return list.sort((a,b)=>b.v-a.v)[0];
 }
